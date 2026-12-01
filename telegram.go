@@ -105,6 +105,36 @@ func (t telegram) send(ctx context.Context, chat int64, text string) error {
 	}, 12*time.Second, nil)
 }
 
+func (t telegram) typing(ctx context.Context, chat int64) error {
+	return t.call(ctx, "sendChatAction", map[string]any{
+		"chat_id": chat, "action": "typing",
+	}, 3*time.Second, nil)
+}
+
+// Telegram clears the indicator after about five seconds or when a reply arrives.
+func keepTyping(ctx context.Context, chat int64, interval time.Duration, typing func(context.Context, int64) error) func() {
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for ctx.Err() == nil {
+			// A typing indicator is best effort; never fail a prompt over it.
+			_ = typing(ctx, chat)
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+			}
+		}
+	}()
+	return func() {
+		cancel()
+		<-done
+	}
+}
+
 func (t telegram) setCommands(ctx context.Context, enabled bool) error {
 	commands := []map[string]string{
 		{"command": "start", "description": "Show bridge help"},

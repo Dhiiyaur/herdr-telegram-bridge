@@ -27,6 +27,7 @@ type bridge struct {
 	target    string
 	herdr     agentClient
 	send      func(context.Context, int64, string) error
+	typing    func(context.Context, int64) error
 	piSession string
 	control   func(context.Context, agent, string, string) (string, error)
 	resolve   func(context.Context, bool) (agent, bool, error)
@@ -153,7 +154,12 @@ func (b bridge) handleAt(ctx context.Context, u update, now int64) error {
 	if text == "" {
 		return nil
 	}
-	reply := func(s string) error { return b.send(ctx, m.Chat.ID, s) }
+	stopTyping := func() {}
+	defer func() { stopTyping() }()
+	reply := func(s string) error {
+		stopTyping()
+		return b.send(ctx, m.Chat.ID, s)
+	}
 	if utf8.RuneCountInString(text) > 4000 || strings.IndexFunc(text, unicode.IsControl) >= 0 {
 		return reply("Send a single line of plain text (up to 4,000 characters).")
 	}
@@ -178,6 +184,10 @@ func (b bridge) handleAt(ctx context.Context, u update, now int64) error {
 		if op != "status" && op != "show" && b.control == nil {
 			return reply("This command requires the Pi extension. See README for setup.")
 		}
+	}
+
+	if op == "prompt" && b.typing != nil {
+		stopTyping = keepTyping(ctx, m.Chat.ID, 4*time.Second, b.typing)
 	}
 
 	var a agent

@@ -61,9 +61,16 @@ func loadConfig(path string) (config, error) {
 	c := config{token: get("TELEGRAM_BOT_TOKEN"), target: get("HC_TERMINAL"),
 		hcBin: get("HC_BIN"), state: get("BRIDGE_STATE_DIR"), piSession: get("PI_SESSION_FILE"), piCommands: get("PI_COMMANDS") == "1"}
 	c.workdir, c.piBin = get("PI_WORKDIR"), get("PI_BIN")
-	c.owner, _ = strconv.ParseInt(get("TELEGRAM_ALLOWED_USER_ID"), 10, 64)
-	if !tokenPattern.MatchString(c.token) || c.owner <= 0 || (c.workdir == "" && c.target == "") {
-		return config{}, errors.New("set TELEGRAM_BOT_TOKEN, TELEGRAM_ALLOWED_USER_ID, and PI_WORKDIR or HC_TERMINAL (see .env.example)")
+	if !tokenPattern.MatchString(c.token) {
+		return config{}, errors.New("TELEGRAM_BOT_TOKEN must be a valid BotFather token")
+	}
+	owner, err := strconv.ParseInt(get("TELEGRAM_ALLOWED_USER_ID"), 10, 64)
+	if err != nil || owner <= 0 {
+		return config{}, errors.New("TELEGRAM_ALLOWED_USER_ID must be your positive numeric Telegram user ID, not part of the bot token")
+	}
+	c.owner = owner
+	if c.workdir == "" && c.target == "" {
+		return config{}, errors.New("set PI_WORKDIR or HC_TERMINAL (see .env.example)")
 	}
 	if c.workdir != "" {
 		info, err := os.Stat(c.workdir)
@@ -151,7 +158,7 @@ func run(ctx context.Context, c config) error {
 	defer release()
 	h := newHC(c.hcBin)
 	t := newTelegram(c.token)
-	b := bridge{owner: c.owner, herdr: h, send: t.send, piSession: c.piSession}
+	b := bridge{owner: c.owner, herdr: h, send: t.send, typing: t.typing, piSession: c.piSession}
 	if c.workdir != "" {
 		b.resolve = (managedPi{hc: h, label: "herdr-telegram=" + bot, workdir: c.workdir, bin: c.piBin}).resolve
 	} else {

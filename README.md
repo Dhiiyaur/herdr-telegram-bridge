@@ -38,8 +38,9 @@ The standalone `herdr` TUI CLI is not required.
    ```
 
 4. Open the bot's private chat, tap **Start**, and send a prompt. The first
-   prompt starts a dedicated Pi terminal; later messages reuse it. Send
-   `/show` for the command that opens the live session in Herdr.app.
+   prompt starts a dedicated Pi terminal; later messages reuse it. Telegram
+   shows **typing…** while the bridge waits for the reply. Send `/show` for
+   the command that opens the live session in Herdr.app.
 
 If the terminal exits, the next prompt starts a fresh session. Use `/resume`
 to recover a saved conversation. Closing the Herdr.app window alone doesn't

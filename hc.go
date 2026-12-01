@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -19,7 +20,13 @@ type hcClient struct {
 
 func newHC(bin string) hcClient {
 	return hcClient{run: func(ctx context.Context, args ...string) ([]byte, error) {
-		return exec.CommandContext(ctx, bin, args...).Output()
+		cmd := exec.CommandContext(ctx, bin, args...)
+		// A sender pane makes hc wrap messages in <hc> tags. Pi then sees
+		// /telegram-bridge as prompt text instead of a slash command.
+		cmd.Env = slices.DeleteFunc(cmd.Environ(), func(entry string) bool {
+			return strings.HasPrefix(entry, "HC_TERMINAL_ID=")
+		})
+		return cmd.Output()
 	}}
 }
 

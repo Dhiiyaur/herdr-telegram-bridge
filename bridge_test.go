@@ -40,6 +40,7 @@ func TestRoundTripAndReplay(t *testing.T) {
 		t.Fatal("second process took the same lock")
 	}
 	var calls []string
+	typingSeen := make(chan struct{}, 1)
 	reads := 0
 	h := hcClient{run: func(_ context.Context, args ...string) ([]byte, error) {
 		calls = append(calls, args[0])
@@ -53,6 +54,11 @@ func TestRoundTripAndReplay(t *testing.T) {
 			}
 			return []byte(`{"text":"old line\nold prompt\nnew answer"}`), nil
 		case "send":
+			select {
+			case <-typingSeen:
+			case <-ctx.Done():
+				return nil, fmt.Errorf("did not receive typing indicator: %w", ctx.Err())
+			}
 			want := []string{"send", "--json", "--wait", "--timeout", "120", "--if", "idle", "--", "t2", "-Review this"}
 			if !reflect.DeepEqual(args, want) {
 				t.Errorf("send args = %v; want %v", args, want)
@@ -72,6 +78,19 @@ func TestRoundTripAndReplay(t *testing.T) {
 		case "/bot123:test/getUpdates":
 			list := []update{sampleUpdate(100, 7, "unauthorized", now), sampleUpdate(101, 42, "-Review this", now)}
 			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "result": list})
+		case "/bot123:test/sendChatAction":
+			var params struct {
+				Chat   int64 `json:"chat_id"`
+				Action string
+			}
+			if err := json.NewDecoder(r.Body).Decode(&params); err != nil || params.Chat != 42 || params.Action != "typing" {
+				t.Errorf("unexpected chat action: %+v, %v", params, err)
+			}
+			select {
+			case typingSeen <- struct{}{}:
+			default:
+			}
+			_, _ = fmt.Fprint(w, `{"ok":true,"result":true}`)
 		case "/bot123:test/sendMessage":
 			var params struct {
 				Text string
@@ -93,7 +112,7 @@ func TestRoundTripAndReplay(t *testing.T) {
 	defer srv.Close()
 
 	tg := telegram{srv.URL + "/bot123:test", srv.Client()}
-	b := bridge{owner: 42, target: "reviewer", herdr: h, send: tg.send}
+	b := bridge{owner: 42, target: "reviewer", herdr: h, send: tg.send, typing: tg.typing}
 	for i := 0; i < 2; i++ {
 		loopCtx, stop := context.WithCancel(ctx)
 		fetched := false
@@ -123,6 +142,33 @@ func TestRoundTripAndReplay(t *testing.T) {
 	want := []string{"get", "read", "get", "get", "send", "get", "read", "get"}
 	if !reflect.DeepEqual(calls, want) {
 		t.Errorf("calls = %v; want %v", calls, want)
+	}
+}
+
+func TestTypingRefreshesAndCancelsInFlightRequest(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	started := make(chan struct{}, 2)
+	calls := 0
+	stop := keepTyping(ctx, 42, 5*time.Millisecond, func(ctx context.Context, _ int64) error {
+		calls++
+		started <- struct{}{}
+		if calls == 2 {
+			<-ctx.Done()
+		}
+		return fmt.Errorf("typing is best effort")
+	})
+	defer stop()
+	for i := 0; i < 2; i++ {
+		select {
+		case <-started:
+		case <-ctx.Done():
+			t.Fatal("typing indicator did not refresh")
+		}
+	}
+	stop()
+	if calls != 2 {
+		t.Fatalf("expected two typing calls, got %d", calls)
 	}
 }
 
